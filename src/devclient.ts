@@ -12,10 +12,13 @@ type InspectorTarget = { appId?: string; deviceName?: string }
  *
  * React Native registers a debugger target with the dev server it loaded from, so this is
  * evidence rather than a guess. It is not proof that the packager socket is here too, those are
- * separate connections and they can disagree, but an app missing from this list is certainly
- * not ours.
+ * separate connections and they can disagree, but an app named in this list is certainly ours.
+ *
+ * An empty list proves nothing. On SDK 57 the inspector proxy answers `/json/version` and still
+ * reports no targets for an app that is demonstrably attached, so absence falls through to the
+ * connection check rather than being read as "not attached".
  */
-export async function isAttachedToMetro(app: App, device: Device, port: number) {
+async function hasInspectorTarget(app: App, device: Device, port: number) {
   try {
     const response = await fetch(`http://localhost:${port}/json/list`, {
       signal: AbortSignal.timeout(2000),
@@ -30,6 +33,32 @@ export async function isAttachedToMetro(app: App, device: Device, port: number) 
   } catch {
     return false
   }
+}
+
+/**
+ * Whether anything has an open socket to this Metro.
+ *
+ * Coarser than the inspector list, and the only signal that survives an SDK where that list stays
+ * empty. It is sound here because the port is this app's alone: `ports.ts` hands out one per udid
+ * and app key and keeps it sticky, so the packager and HMR sockets on it are this dev client's.
+ */
+async function hasPackagerConnection(port: number) {
+  const listed = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:ESTABLISHED'], {
+    timeoutMs: 5000,
+  })
+
+  return listed.stdout.trim().length > 0
+}
+
+/**
+ * Confirmation that the link landed, used only while waiting after one was opened.
+ *
+ * The socket half cannot stand in for the inspector when deciding whether to re-point. Any
+ * leftover connection on the port reads as attached, and then `pointDevClient` skips the
+ * terminate and the deep link and reports success over an app it never touched.
+ */
+export async function isAttachedToMetro(app: App, device: Device, port: number) {
+  return (await hasInspectorTarget(app, device, port)) || hasPackagerConnection(port)
 }
 
 function plistBuddy(file: string, commands: string[]) {
@@ -135,7 +164,8 @@ export async function readApprovedSchemes(dataPath: string) {
  * mid cold launch.
  */
 export async function pointDevClient(app: App, device: Device, port: number) {
-  if (await isAttachedToMetro(app, device, port)) {
+  // Strict here on purpose. See the note on `isAttachedToMetro`.
+  if (await hasInspectorTarget(app, device, port)) {
     ok(`Dev client already attached to http://localhost:${port}`)
 
     return true
