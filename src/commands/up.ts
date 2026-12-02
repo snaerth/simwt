@@ -46,7 +46,12 @@ export async function up(options: UpOptions) {
   const context = await requireContext(options.worktree)
   const appKey = resolveAppKey(context.config, options.app)
 
-  if (simForWorktree(context.worktree.path) === null) {
+  const recorded = simForWorktree(context.worktree.path)
+
+  // A record whose device has been deleted is not a simulator. Booting one fails with "Invalid
+  // device" and leaves the worktree with nothing, where `create` already treats a dead record as
+  // an absent one and clones a fresh clone from the template.
+  if (recorded === null || (await findDevice(recorded.udid)) === null) {
     await create({ worktree: options.worktree, force: false })
   }
 
