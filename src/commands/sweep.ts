@@ -9,6 +9,7 @@ import { isLiveWorktree } from '../worktree.ts'
 import { isMetroUp } from '../ports.ts'
 import { isOrphan, listDerivedBuilds, removeBuild } from '../derivedData.ts'
 import { formatBytes } from '../disk.ts'
+import { processesUnder, stopProcesses } from '../processes.ts'
 import { DIM, RESET, log, ok, warn } from '../log.ts'
 
 export type SweepOptions = { apply: boolean; olderThanDays: number; includeIdle: boolean }
@@ -162,6 +163,19 @@ export async function sweep(options: SweepOptions) {
   }
 
   for (const candidate of orphans) {
+    const worktreePath = state.sims[candidate.device.udid]?.worktreePath
+
+    // Only for a worktree that is actually gone. An idle sim's worktree is live, and whatever runs
+    // there is someone's.
+    if (candidate.verdict === 'orphan' && worktreePath !== undefined) {
+      const lingerers = await processesUnder(worktreePath)
+
+      if (lingerers.length > 0) {
+        await stopProcesses(lingerers)
+        ok(`Stopped ${lingerers.length} process(es) left running in ${worktreePath}`)
+      }
+    }
+
     await shutdown(candidate.device.udid)
 
     const deleted = await deleteDevice(candidate.device.udid)

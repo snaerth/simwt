@@ -34,6 +34,11 @@ simwt template bake   # bake the template that worktrees clone
 `simwt create` and `simwt warm` are the worktree setup hooks and `simwt destroy` the archive hook,
 so none of them are usually run by hand.
 
+`destroy` also stops every process still running inside the worktree (Metro, nest, vite and the
+like), leaving shells and agent sessions alone. Left running, they keep writing `.expo` and `.vite`
+into the deleted path and their memory ends up in swap, which is what fills the disk. `sweep
+--apply` does the same for worktrees that are already gone.
+
 `warm` boots the simulator, installs the app from the build cache, starts Metro in its own Orca
 tab and opens the app on it. **Metro's logs are in that tab**, titled `metro:<app>:<port>`.
 `simwt down` closes it.

@@ -7,6 +7,7 @@ import { deleteDevice, listDevices, shutdown } from '../simctl.ts'
 import { terminalClose } from '../orca.ts'
 import { buildsUnder, listDerivedBuilds, removeBuild } from '../derivedData.ts'
 import { formatBytes } from '../disk.ts'
+import { processesUnder, stopProcesses } from '../processes.ts'
 import { ok, warn } from '../log.ts'
 
 export type DestroyOptions = { worktree?: string }
@@ -42,6 +43,25 @@ async function reclaimDerivedData(worktreePath: string) {
     `Removed ${builds.length} Xcode build folder(s), ` +
       `${formatBytes(builds.reduce((total, build) => total + build.bytes, 0))}`,
   )
+}
+
+/**
+ * Metro, nest and vite started in a worktree outlive it. They keep writing `.expo` and `.vite`
+ * back into the deleted path and their memory ends up in swap, which on a full disk is what
+ * actually fills it. Closing the Metro tab covers only the one process simwt started.
+ */
+async function stopLingerers(worktreePath: string) {
+  const lingerers = await processesUnder(worktreePath)
+
+  if (lingerers.length === 0) {
+    return
+  }
+
+  await stopProcesses(lingerers)
+
+  const names = [...new Set(lingerers.map((entry) => entry.command))].join(', ')
+
+  ok(`Stopped ${lingerers.length} process(es) still running in the worktree (${names})`)
 }
 
 /**
@@ -85,5 +105,6 @@ export async function destroy(options: DestroyOptions) {
     ok(`Removed ${sim.name}`)
   }
 
+  await stopLingerers(worktree.path)
   await reclaimDerivedData(worktree.path)
 }
